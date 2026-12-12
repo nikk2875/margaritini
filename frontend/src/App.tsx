@@ -18,18 +18,17 @@ import { Header } from './components/Header'
 import { PlanView } from './components/PlanView'
 import { downloadBlob, safeFileName } from './lib/download'
 import { readProjectFile } from './lib/projectFile'
+import { actionLevel } from './lib/plan'
 import './App.css'
 
-const toFlowNode = (node: Node): FlowNode => ({
+const toFlowNode = (node: Node, nodes: Node[]): FlowNode => ({
   id: node.id,
   position: { x: node.canvas_x, y: node.canvas_y },
   data: { label: node.text },
   className:
     node.node_type === 'action'
-      ? 'action-node'
-      : node.parent_id
-        ? 'secondary-goal-node'
-        : 'primary-goal-node',
+      ? `action-level-${actionLevel(node, nodes)}`
+      : 'primary-goal-node',
 })
 
 const toFlowEdge = (edge: { id: string; predecessor_id: string; successor_id: string }): Edge => ({
@@ -51,6 +50,7 @@ function App() {
   const [editingPlanName, setEditingPlanName] = useState(false)
   const [tasks, setTasks] = useState<Task[]>([])
   const [error, setError] = useState('')
+  const [stopped, setStopped] = useState(false)
   const [printPlan, setPrintPlan] = useState(false)
   const [planTasks, setPlanTasks] = useState<Record<string, Task[]>>({})
   const [planTaskStyles, setPlanTaskStyles] = useState<Record<string, TaskStyle>>({})
@@ -94,7 +94,7 @@ function App() {
         activeProjectId.current = first.id
         setProject(first)
         setDomainNodes(loadedNodes)
-        setFlowNodes(loadedNodes.map(toFlowNode))
+        setFlowNodes(loadedNodes.map((node) => toFlowNode(node, loadedNodes)))
         setEdges(loadedEdges.map(toFlowEdge))
         setError('')
       } catch (cause) {
@@ -132,7 +132,7 @@ function App() {
 
   const appendNode = (node: Node) => {
     setDomainNodes((current) => [...current, node])
-    setFlowNodes((current) => [...current, toFlowNode(node)])
+    setFlowNodes((current) => [...current, toFlowNode(node, [...domainNodes, node])])
     setSelectedId(node.id)
     setSelectedEdgeId(null)
     setError('')
@@ -158,23 +158,6 @@ function App() {
       )
     } catch (cause) {
       report(cause, 'Could not create goal')
-    }
-  }
-
-  const addSecondaryGoal = async (parent: Node) => {
-    if (!project) return
-    try {
-      appendNode(
-        await api.createNode(project.id, {
-          text: 'Untitled secondary goal',
-          node_type: 'goal',
-          parent_id: parent.id,
-          canvas_x: parent.canvas_x + 180,
-          canvas_y: parent.canvas_y + 70,
-        }),
-      )
-    } catch (cause) {
-      report(cause, 'Could not create secondary goal')
     }
   }
 
@@ -321,8 +304,34 @@ function App() {
     }
   }
 
+  const quit = async () => {
+    if (!confirm('Quit Margaritini? Unsaved edits will be lost.')) return
+    try {
+      const response = await fetch('/__margaritini/quit', {
+        method: 'POST',
+        headers: { 'X-Margaritini-Quit': '1' },
+      })
+      if (!response.ok) throw new Error(await response.text())
+      if (!response.headers.get('content-type')?.includes('application/json')) {
+        throw new Error('Quit is only available when started with a Margaritini launcher')
+      }
+      const result: unknown = await response.json()
+      if (typeof result !== 'object' || result === null || !('stopping' in result) || result.stopping !== true) {
+        throw new Error('Quit is only available when started with a Margaritini launcher')
+      }
+      setStopped(true)
+    } catch (cause) {
+      report(cause, 'Could not quit Margaritini')
+    }
+  }
+
+  if (stopped) return <main><p>Margaritini has stopped. You can close this tab.</p></main>
+
   return (
-    <main>
+    <main
+      onClick={() => { if (error) setError('') }}
+      onKeyDown={() => { if (error) setError('') }}
+    >
       <Header
         project={project}
         projects={projects}
@@ -338,8 +347,9 @@ function App() {
         deleteProject={deleteProject}
         addPrimaryGoal={addPrimaryGoal}
         openPrintPlan={openPrintPlan}
+        quit={quit}
       />
-      {error && <p className="error">{error}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
       <section className="workspace">
         {printPlan ? (
           <PlanView
@@ -383,13 +393,21 @@ function App() {
             <aside className="right-pane">
               {project && selected ? (
                 <Detail
+                  key={`${project.id}:${selected.id}`}
                   projectId={project.id}
                   node={selected}
                   tasks={tasks}
                   refresh={load}
+                  updateNode={(updated) => {
+                    if (activeProjectId.current !== updated.project_id) return
+                    setDomainNodes((current) => current.map((item) => item.id === updated.id ? updated : item))
+                    setFlowNodes((current) => current.map((item) => item.id === updated.id
+                      ? { ...item, data: { ...item.data, label: updated.text } }
+                      : item))
+                  }}
                   reloadTasks={() => api.tasks(project.id, selected.id).then(setTasks)}
-                  addSecondaryGoal={addSecondaryGoal}
                   addAction={addAction}
+                  level={actionLevel(selected, domainNodes)}
                   close={() => setSelectedId(null)}
                   setError={setError}
                 />

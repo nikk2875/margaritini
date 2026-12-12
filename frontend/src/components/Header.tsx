@@ -16,6 +16,7 @@ type HeaderProps = {
   deleteProject: () => Promise<void>
   addPrimaryGoal: () => Promise<void>
   openPrintPlan: () => Promise<void>
+  quit: () => Promise<void>
 }
 
 export function Header({
@@ -33,6 +34,7 @@ export function Header({
   deleteProject,
   addPrimaryGoal,
   openPrintPlan,
+  quit,
 }: HeaderProps) {
   const importInput = useRef<HTMLInputElement>(null)
 
@@ -89,6 +91,7 @@ export function Header({
       </div>
       <button onClick={() => void addPrimaryGoal()}>Add primary goal</button>
       <button onClick={() => void openPrintPlan()}>Print plan</button>
+      <button className="quit-button" onClick={() => void quit()}>Quit</button>
     </header>
   )
 }

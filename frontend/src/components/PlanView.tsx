@@ -33,18 +33,14 @@ export function PlanView({ project, nodes, edges, tasks, taskStyles, close }: Pl
     return taskStyles[action.id] === 'numbered' ? <ol>{items}</ol> : <ul>{items}</ul>
   }
 
-  const actionView = (action: Node) => (
+  const actionView = (action: Node): React.ReactNode => (
     <li key={action.id}>
       <strong>{action.text}</strong>
+      {action.description && <p>{action.description}</p>}
       {taskList(action)}
-    </li>
-  )
-
-  const secondaryView = (goal: Node) => (
-    <li key={goal.id}>
-      <strong>{goal.text}</strong>
-      {goal.description && <p>{goal.description}</p>}
-      <ul>{childrenOf(content, goal.id, 'action').map(actionView)}</ul>
+      {childrenOf(content, action.id, 'action').length > 0 && (
+        <ul>{childrenOf(content, action.id, 'action').map(actionView)}</ul>
+      )}
     </li>
   )
 
@@ -64,7 +60,6 @@ export function PlanView({ project, nodes, edges, tasks, taskStyles, close }: Pl
               <strong>{goal.text}</strong>
               {goal.description && <p>{goal.description}</p>}
               <ul>
-                {childrenOf(content, goal.id, 'goal').map(secondaryView)}
                 {childrenOf(content, goal.id, 'action').map(actionView)}
               </ul>
             </li>

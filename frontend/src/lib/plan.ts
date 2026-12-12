@@ -1,6 +1,17 @@
 import type { Edge } from '@xyflow/react'
 import type { Node, Task, TaskStyle } from '../api/client'
 
+export function actionLevel(node: Node, nodes: Node[]): number {
+  const byId = new Map(nodes.map((item) => [item.id, item]))
+  let level = 0
+  let current: Node | undefined = node
+  while (current?.parent_id) {
+    level++
+    current = byId.get(current.parent_id)
+  }
+  return level
+}
+
 /** Sibling order: dependencies first, then alphabetically for free choices. */
 export function dependencyOrder(nodes: Node[], edges: Edge[]): Node[] {
   const ids = new Set(nodes.map((node) => node.id))
@@ -54,11 +65,11 @@ export function planMarkdown(content: PlanContent): string {
       const marker = content.taskStyles[action.id] === 'numbered' ? `${index + 1}.` : '-'
       return `${indent}${marker} ${task.is_completed ? `~~${task.text}~~` : task.text}`
     })
-  const actionLines = (action: Node, indent: string) => [`${indent}- ${action.text}`, ...taskLines(action, `${indent}  `)]
-  const secondaryLines = (goal: Node, indent: string) => [
-    `${indent}- ${goal.text}`,
-    ...(goal.description ? [`${indent}  ${goal.description}`] : []),
-    ...childrenOf(content, goal.id, 'action').flatMap((action) => actionLines(action, `${indent}  `)),
+  const actionLines = (action: Node, indent: string): string[] => [
+    `${indent}- ${action.text}`,
+    ...(action.description ? [`${indent}  ${action.description}`] : []),
+    ...taskLines(action, `${indent}  `),
+    ...childrenOf(content, action.id, 'action').flatMap((child) => actionLines(child, `${indent}  `)),
   ]
   return [
     `# ${content.projectName}`,
@@ -66,7 +77,6 @@ export function planMarkdown(content: PlanContent): string {
     ...primaryGoals(content).flatMap((goal) => [
       `- ${goal.text}`,
       ...(goal.description ? [`  ${goal.description}`] : []),
-      ...childrenOf(content, goal.id, 'goal').flatMap((secondary) => secondaryLines(secondary, '  ')),
       ...childrenOf(content, goal.id, 'action').flatMap((action) => actionLines(action, '  ')),
       '',
     ]),

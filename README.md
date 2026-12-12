@@ -2,14 +2,14 @@
 
 Margaritini is a visual workspace for turning ideas into an actionable project plan.
 
-Use it to create primary goals, break them into secondary goals, add actions and tasks, connect related work, and produce a clear written plan when you are ready to share it.
+Use it to create primary goals, break them into nested actions and tasks, connect related work, and produce a clear written plan when you are ready to share it.
 
 ## What you can do
 
-- Create primary goals and secondary goals.
-- Add actions under either type of goal.
+- Create primary goals and up to three nested levels of actions. First-level actions are light pink, second-level actions light yellow, and third-level actions light green.
+- Add descriptions and tasks to actions at every level.
 - Add, edit, complete, reorder, and style action tasks.
-- Draw dependency connections between related items.
+- Draw dependencies between siblings in either direction, or from an action to one of its ancestors. Cycles are not allowed.
 - Keep multiple projects, rename them, delete them, and switch between them.
 - Export a project to a JSON file and load it again later.
 - Open a nested project plan and export it as Markdown.
@@ -62,6 +62,12 @@ python3 -m venv .venv --upgrade
 
 ## Start the app
 
+**Upgrade warning:** Upgrading a database from the earlier secondary-goal format
+deletes its existing projects. Back up the SQLite database before starting if you
+need the old data. The reset is irreversible. Old or unversioned project JSON
+exports cannot be imported into this version. Databases already upgraded to the
+new action hierarchy are not reset on subsequent starts.
+
 From the project folder, run either launcher:
 
 ```bash
@@ -71,7 +77,11 @@ From the project folder, run either launcher:
 
 Then open [http://localhost:6002](http://localhost:6002).
 
-Press `Ctrl+C` in the terminal to stop the app.
+Use the purple **Quit** button in the app or press `Ctrl+C` in the terminal to
+stop both services. Quit asks for confirmation because unsaved edits will be
+lost. The browser tab stays open and can be closed manually. **Quit** is
+available when the app was started with either launcher; restart an already
+running app with a launcher to enable it.
 
 ## Security and data
 
@@ -97,8 +107,12 @@ Optional environment variables (see `.env.example`):
 
 1. Create or select a project in the header.
 2. Add a primary goal.
-3. Select it to add secondary goals or actions.
-4. Select an action to add tasks and choose its task-list style.
+3. Select it to add actions, then select actions to add up to two further levels.
+4. Edit a title and press `Enter` or move focus away to save it. Edit a
+   description and select **Save description**. To add a task to an action,
+   type it in the task field and press `Enter`; choose a task-list style as needed.
 5. Drag items onto the canvas and draw connections where work depends on other work.
 6. Use **Print plan** to review the nested plan or export it as Markdown.
 7. Use **Export project** to save a portable copy, or **Load project** to bring one back into the app.
+
+Error messages clear on the next click or keypress; a later error is shown again.

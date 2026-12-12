@@ -38,7 +38,7 @@ def export_document(client: TestClient, project_id: str) -> dict[str, Any]:
 
 def empty_document(**overrides: Any) -> dict[str, Any]:
     document: dict[str, Any] = {
-        "format_version": 1,
+        "format_version": 2,
         "name": "Imported",
         "nodes": [],
         "dependencies": [],

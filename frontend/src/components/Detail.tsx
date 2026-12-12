@@ -6,9 +6,10 @@ type DetailProps = {
   node: Node
   tasks: Task[]
   refresh: () => Promise<void>
+  updateNode: (node: Node) => void
   reloadTasks: () => Promise<void>
-  addSecondaryGoal: (parent: Node) => Promise<void>
   addAction: (parent: Node) => Promise<void>
+  level: number
   close: () => void
   setError: (value: string) => void
 }
@@ -18,9 +19,10 @@ export function Detail({
   node,
   tasks,
   refresh,
+  updateNode,
   reloadTasks,
-  addSecondaryGoal,
   addAction,
+  level,
   close,
   setError,
 }: DetailProps) {
@@ -34,23 +36,33 @@ export function Detail({
 
   useEffect(() => {
     setText(node.text)
-    setDescription(node.description)
     setEditingTitle(false)
+  }, [node.id, node.text])
+
+  useEffect(() => {
+    setDescription(node.description)
+  }, [node.id, node.description])
+
+  useEffect(() => {
     if (node.node_type === 'action') {
       void api
         .taskStyle(projectId, node.id)
         .then((settings) => setStyle(settings.display_style))
-        .catch(() => setStyle('bulleted'))
+        .catch((cause) => setError(cause instanceof Error ? cause.message : 'Could not load task style'))
     }
-  }, [node, projectId])
+  }, [node.id, node.node_type, projectId, setError])
 
   const report = (cause: unknown, fallback: string) =>
     setError(cause instanceof Error ? cause.message : fallback)
 
   const save = async () => {
+    if (text === node.text) {
+      setEditingTitle(false)
+      return
+    }
     try {
-      await api.updateNode(projectId, node.id, { text })
-      await refresh()
+      const updated = await api.updateNode(projectId, node.id, { text })
+      updateNode(updated)
       setEditingTitle(false)
     } catch (cause) {
       report(cause, 'Could not save node')
@@ -74,15 +86,6 @@ export function Detail({
       await refresh()
     } catch (cause) {
       report(cause, 'Could not delete node')
-    }
-  }
-
-  const convert = async () => {
-    try {
-      await api.convert(projectId, node.id, node.node_type !== 'action')
-      await refresh()
-    } catch (cause) {
-      report(cause, 'Could not convert node')
     }
   }
 
@@ -160,8 +163,9 @@ export function Detail({
             autoFocus
             value={text}
             onChange={(event) => setText(event.target.value)}
+            onBlur={() => void save()}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') void save()
+              if (event.key === 'Enter') event.currentTarget.blur()
               if (event.key === 'Escape') {
                 setText(node.text)
                 setEditingTitle(false)
@@ -175,28 +179,16 @@ export function Detail({
         )}
       </label>
 
-      {node.node_type === 'goal' && (
-        <>
-          <label>
-            Description
-            <textarea
-              value={description}
-              onChange={(event) => setDescription(event.target.value)}
-              placeholder="Add goal details"
-            />
-          </label>
-          <button onClick={() => void saveDescription()}>Save description</button>
-        </>
-      )}
-      {node.node_type === 'goal' && !node.parent_id && (
-        <button onClick={() => void addSecondaryGoal(node)}>Add secondary goal</button>
-      )}
-      {node.node_type === 'goal' && <button onClick={() => void addAction(node)}>Add action</button>}
-      {(node.node_type === 'action' || node.parent_id) && (
-        <button onClick={() => void convert()}>
-          Convert to {node.node_type === 'action' ? 'goal' : 'action'}
-        </button>
-      )}
+      <label>
+        Description
+        <textarea
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
+          placeholder={node.node_type === 'goal' ? 'Add goal details' : 'Add action details'}
+        />
+      </label>
+      <button onClick={() => void saveDescription()}>Save description</button>
+      {level < 3 && <button onClick={() => void addAction(node)}>Add action</button>}
 
       {node.node_type === 'action' && (
         <div className="tasks">
@@ -247,15 +239,13 @@ export function Detail({
               <button onClick={() => void removeTask(task)}>×</button>
             </div>
           ))}
-          <div>
-            <input
-              placeholder="Add a task"
-              value={taskText}
-              onChange={(event) => setTaskText(event.target.value)}
-              onKeyDown={(event) => event.key === 'Enter' && void addTask()}
-            />
-            <button onClick={() => void addTask()}>Add</button>
-          </div>
+          <input
+            aria-label="Add a task"
+            placeholder="Add a task and press Enter"
+            value={taskText}
+            onChange={(event) => setTaskText(event.target.value)}
+            onKeyDown={(event) => event.key === 'Enter' && void addTask()}
+          />
         </div>
       )}
 

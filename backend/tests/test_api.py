@@ -2,7 +2,7 @@ from fastapi.testclient import TestClient
 from helpers import create_dependency, create_node, create_project
 
 
-def test_actions_cannot_have_children_or_goals_with_tasks(client: TestClient) -> None:
+def test_actions_have_children_but_goals_cannot_have_tasks(client: TestClient) -> None:
     project = create_project(client)
     parent = create_node(client, project, "Parent")
     action = create_node(
@@ -10,9 +10,9 @@ def test_actions_cannot_have_children_or_goals_with_tasks(client: TestClient) ->
     )
     response = client.post(
         f"/api/projects/{project}/nodes",
-        json={"text": "Child", "parent_id": action["id"]},
+        json={"text": "Child", "node_type": "action", "parent_id": action["id"]},
     )
-    assert response.status_code == 422
+    assert response.status_code == 201
     goal = create_node(client, project, "Goal")
     assert (
         client.post(
@@ -45,29 +45,31 @@ def test_actions_must_have_a_goal_parent(client: TestClient) -> None:
         ).status_code
         == 422
     )
-    root_goal = create_node(client, project, "Root goal")
-    assert (
-        client.post(
-            f"/api/projects/{project}/nodes/{root_goal['id']}/convert-to-action"
-        ).status_code
-        == 422
-    )
 
 
-def test_goal_levels_and_dependency_connection_rules(client: TestClient) -> None:
+def test_action_levels_and_dependency_connection_rules(client: TestClient) -> None:
     project = create_project(client)
     primary_one = create_node(client, project, "Primary one")
     primary_two = create_node(client, project, "Primary two")
-    secondary_one = create_node(
-        client, project, "Secondary one", parent_id=primary_one["id"]
+    first = create_node(
+        client, project, "First", node_type="action", parent_id=primary_one["id"]
     )
-    secondary_two = create_node(
-        client, project, "Secondary two", parent_id=primary_two["id"]
+    second = create_node(
+        client, project, "Second", node_type="action", parent_id=first["id"]
+    )
+    third = create_node(
+        client, project, "Third", node_type="action", parent_id=second["id"]
+    )
+    sibling = create_node(
+        client, project, "Sibling", node_type="action", parent_id=primary_one["id"]
+    )
+    other = create_node(
+        client, project, "Other", node_type="action", parent_id=primary_two["id"]
     )
     assert (
         client.post(
             f"/api/projects/{project}/nodes",
-            json={"text": "Third level", "parent_id": secondary_one["id"]},
+            json={"text": "Fourth", "node_type": "action", "parent_id": third["id"]},
         ).status_code
         == 422
     )
@@ -75,42 +77,53 @@ def test_goal_levels_and_dependency_connection_rules(client: TestClient) -> None
         create_dependency(client, project, primary_one["id"], primary_two["id"])
     ).status_code == 201
     assert (
-        create_dependency(client, project, secondary_one["id"], secondary_two["id"])
+        create_dependency(client, project, third["id"], primary_one["id"])
     ).status_code == 201
     assert (
-        create_dependency(client, project, primary_one["id"], secondary_one["id"])
+        create_dependency(client, project, primary_one["id"], first["id"])
     ).status_code == 422
-    action = create_node(
-        client, project, "Action", node_type="action", parent_id=primary_one["id"]
-    )
     assert (
-        create_dependency(client, project, action["id"], primary_one["id"])
-    ).status_code == 201
-    sibling_action = create_node(
-        client,
-        project,
-        "Sibling action",
-        node_type="action",
-        parent_id=primary_one["id"],
-    )
-    assert (
-        create_dependency(client, project, action["id"], sibling_action["id"])
+        create_dependency(client, project, first["id"], sibling["id"])
     ).status_code == 201
     assert (
-        create_dependency(client, project, action["id"], secondary_one["id"])
+        create_dependency(client, project, first["id"], other["id"])
     ).status_code == 422
+    assert (
+        create_dependency(client, project, second["id"], sibling["id"])
+    ).status_code == 422
+    for action in (first, second, third):
+        url = f"/api/projects/{project}/actions/{action['id']}/tasks"
+        assert client.post(url, json={"text": "Task"}).status_code == 201
+        assert (
+            client.patch(
+                f"/api/projects/{project}/nodes/{action['id']}",
+                json={"description": "Details"},
+            ).status_code
+            == 200
+        )
 
 
-def test_conversion_and_dependency_cycles_are_rejected(client: TestClient) -> None:
+def test_reversing_ancestor_dependency_is_rejected(client: TestClient) -> None:
     project = create_project(client)
-    parent = create_node(client, project, "Parent")
-    create_node(client, project, "Child", parent_id=parent["id"])
+    goal = create_node(client, project, "Goal")
+    action = create_node(
+        client, project, "Action", node_type="action", parent_id=goal["id"]
+    )
+    edge = create_dependency(client, project, action["id"], goal["id"]).json()
     assert (
         client.post(
-            f"/api/projects/{project}/nodes/{parent['id']}/convert-to-action"
+            f"/api/projects/{project}/dependencies/{edge['id']}/reverse"
         ).status_code
         == 422
     )
+    stored = client.get(f"/api/projects/{project}/dependencies").json()
+    assert [(item["predecessor_id"], item["successor_id"]) for item in stored] == [
+        (action["id"], goal["id"])
+    ]
+
+
+def test_dependency_cycles_are_rejected(client: TestClient) -> None:
+    project = create_project(client)
     first = create_node(client, project, "First")
     second = create_node(client, project, "Second")
     assert (
@@ -124,40 +137,43 @@ def test_conversion_and_dependency_cycles_are_rejected(client: TestClient) -> No
 def test_deleting_subtree_removes_dependencies(client: TestClient) -> None:
     project = create_project(client)
     parent = create_node(client, project, "Parent")
-    child = create_node(client, project, "Child", parent_id=parent["id"])
-    outside_parent = create_node(client, project, "Outside parent")
-    outside = create_node(client, project, "Outside", parent_id=outside_parent["id"])
+    create_node(client, project, "Child", node_type="action", parent_id=parent["id"])
+    outside = create_node(client, project, "Outside")
     assert (
-        create_dependency(client, project, child["id"], outside["id"])
+        create_dependency(client, project, parent["id"], outside["id"])
     ).status_code == 201
     delete_url = f"/api/projects/{project}/nodes/{parent['id']}"
     assert client.delete(delete_url).status_code == 204
     remaining = client.get(f"/api/projects/{project}/nodes").json()
     assert {node["id"] for node in remaining} == {
-        outside_parent["id"],
         outside["id"],
     }
     assert client.get(f"/api/projects/{project}/dependencies").json() == []
 
 
-def test_reparenting_a_goal_cannot_create_a_third_level(client: TestClient) -> None:
+def test_reparenting_subtree_cannot_exceed_depth_limit(client: TestClient) -> None:
     project = create_project(client)
     primary_one = create_node(client, project, "Primary one")
     primary_two = create_node(client, project, "Primary two")
-    create_node(client, project, "Secondary", parent_id=primary_one["id"])
+    first = create_node(
+        client, project, "First", node_type="action", parent_id=primary_one["id"]
+    )
+    second = create_node(
+        client, project, "Second", node_type="action", parent_id=first["id"]
+    )
+    create_node(client, project, "Third", node_type="action", parent_id=second["id"])
+    destination = create_node(
+        client, project, "Destination", node_type="action", parent_id=primary_two["id"]
+    )
     response = client.patch(
-        f"/api/projects/{project}/nodes/{primary_one['id']}",
-        json={"parent_id": primary_two["id"]},
+        f"/api/projects/{project}/nodes/{first['id']}",
+        json={"parent_id": destination["id"]},
     )
     assert response.status_code == 422
-    assert "primary and secondary" in response.json()["detail"]
-    # A goal without goal children may still move to the secondary level.
+    assert "three levels" in response.json()["detail"]
     assert (
-        client.patch(
-            f"/api/projects/{project}/nodes/{primary_two['id']}",
-            json={"parent_id": primary_one["id"]},
-        ).status_code
-        == 200
+        client.get(f"/api/projects/{project}/nodes/{first['id']}").json()["parent_id"]
+        == primary_one["id"]
     )
 
 
@@ -167,53 +183,22 @@ def test_reparenting_is_rejected_when_it_invalidates_a_dependency(
     project = create_project(client)
     primary_one = create_node(client, project, "Primary one")
     primary_two = create_node(client, project, "Primary two")
-    spare = create_node(client, project, "Primary three")
+    first = create_node(
+        client, project, "First", node_type="action", parent_id=primary_one["id"]
+    )
+    child = create_node(
+        client, project, "Child", node_type="action", parent_id=first["id"]
+    )
     assert (
-        create_dependency(client, project, primary_one["id"], primary_two["id"])
+        create_dependency(client, project, child["id"], primary_one["id"])
     ).status_code == 201
     response = client.patch(
-        f"/api/projects/{project}/nodes/{primary_one['id']}",
-        json={"parent_id": spare["id"]},
+        f"/api/projects/{project}/nodes/{first['id']}",
+        json={"parent_id": primary_two["id"]},
     )
     assert response.status_code == 422
-    assert "existing dependency" in response.json()["detail"]
+    assert "ancestor" in response.json()["detail"]
     assert len(client.get(f"/api/projects/{project}/dependencies").json()) == 1
-
-
-def test_conversion_is_rejected_when_it_invalidates_a_dependency(
-    client: TestClient,
-) -> None:
-    project = create_project(client)
-    goal = create_node(client, project, "Goal")
-    action = create_node(
-        client, project, "Action", node_type="action", parent_id=goal["id"]
-    )
-    sibling = create_node(
-        client, project, "Sibling", node_type="action", parent_id=goal["id"]
-    )
-    assert (
-        create_dependency(client, project, action["id"], sibling["id"])
-    ).status_code == 201
-    response = client.post(
-        f"/api/projects/{project}/nodes/{action['id']}/convert-to-goal"
-    )
-    assert response.status_code == 422
-    assert "existing dependency" in response.json()["detail"]
-
-
-def test_conversion_round_trip_keeps_task_settings_usable(client: TestClient) -> None:
-    project = create_project(client)
-    goal = create_node(client, project, "Goal")
-    node = create_node(
-        client, project, "Action", node_type="action", parent_id=goal["id"]
-    )
-    node_url = f"/api/projects/{project}/nodes/{node['id']}"
-    assert client.post(f"{node_url}/convert-to-goal").status_code == 200
-    assert client.post(f"{node_url}/convert-to-action").status_code == 200
-    assert client.post(f"{node_url}/convert-to-goal").status_code == 200
-    assert client.post(f"{node_url}/convert-to-action").status_code == 200
-    settings_url = f"/api/projects/{project}/actions/{node['id']}/task-settings"
-    assert client.get(settings_url).json()["display_style"] == "bulleted"
 
 
 def test_reading_task_settings_does_not_write(client: TestClient) -> None:
@@ -299,9 +284,7 @@ def test_reversing_an_invalid_dependency_keeps_the_original(
     create_dependency(client, project, second["id"], third["id"])
     edge = create_dependency(client, project, first["id"], third["id"]).json()
     # third -> first would close the first -> second -> third chain.
-    response = client.post(
-        f"/api/projects/{project}/dependencies/{edge['id']}/reverse"
-    )
+    response = client.post(f"/api/projects/{project}/dependencies/{edge['id']}/reverse")
     assert response.status_code == 422
     stored = client.get(f"/api/projects/{project}/dependencies").json()
     assert sorted(

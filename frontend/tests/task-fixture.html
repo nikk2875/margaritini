@@ -1,0 +1,57 @@
+<!doctype html>
+<html>
+  <body data-result="pending">
+    <div id="root"></div>
+    <script type="module">
+      import React, { useState } from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { Detail } from '/src/components/Detail.tsx'
+
+      const node = {
+        id: 'action', project_id: 'project', parent_id: 'goal', node_type: 'action',
+        text: 'Action', description: '', canvas_x: 0, canvas_y: 0,
+      }
+      const tasks = []
+      window.fetch = async (url, options = {}) => {
+        if (url.endsWith('/task-settings')) {
+          return Response.json({ display_style: 'bulleted' })
+        }
+        if (url.endsWith('/tasks') && options.method === 'POST') {
+          tasks.push({ id: 'task', ...JSON.parse(options.body), is_completed: false })
+          return Response.json(tasks.at(-1))
+        }
+        return new Response('Unexpected request', { status: 404 })
+      }
+      function Fixture() {
+        const [items, setItems] = useState([])
+        return React.createElement(Detail, {
+          projectId: 'project', node, tasks: items, level: 1,
+          setError: (message) => { document.body.dataset.result = `fail: ${message}` },
+          updateNode: () => {}, refresh: async () => {},
+          reloadTasks: async () => setItems([...tasks]),
+          addAction: async () => {}, close: () => {},
+        })
+      }
+      createRoot(document.getElementById('root')).render(React.createElement(Fixture))
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+      try {
+        while (!document.querySelector('[aria-label="Add a task"]')) await wait(10)
+        const input = document.querySelector('[aria-label="Add a task"]')
+        if ([...document.querySelectorAll('.tasks button')].some((button) => button.textContent === 'Add')) {
+          throw new Error('Add button is still present')
+        }
+        input.focus()
+        document.execCommand('insertText', false, 'New task')
+        document.body.dataset.result = 'ready'
+        while (!tasks.length) await wait(10)
+        await wait(30)
+        if (tasks[0].text !== 'New task' || input.value !== '' || !document.querySelector('.task-text')) {
+          throw new Error('Enter did not add the task and clear the input')
+        }
+        document.body.dataset.result = 'pass'
+      } catch (error) {
+        document.body.dataset.result = `fail: ${error.message}`
+      }
+    </script>
+  </body>
+</html>

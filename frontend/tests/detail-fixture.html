@@ -1,0 +1,77 @@
+<!doctype html>
+<html>
+  <body data-result="pending">
+    <div id="root"></div>
+    <script type="module">
+      import React, { useState } from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { Detail } from '/src/components/Detail.tsx'
+
+      let stored = {
+        id: 'goal', project_id: 'project', parent_id: null, node_type: 'goal',
+        text: 'Original', description: '', canvas_x: 0, canvas_y: 0,
+      }
+      window.fetch = async (_url, options) => {
+        const changes = JSON.parse(options.body)
+        if ('text' in changes) await new Promise((resolve) => setTimeout(resolve, 150))
+        stored = { ...stored, ...changes }
+        return new Response(JSON.stringify(stored), { status: 200 })
+      }
+
+      function Fixture() {
+        const [node, setNode] = useState(stored)
+        const [error, setError] = useState('')
+        return React.createElement(React.Fragment, null,
+          React.createElement(Detail, {
+            projectId: 'project', node, tasks: [], level: 0, setError,
+            updateNode: (updated) => setNode(updated),
+            refresh: async () => setNode({ ...stored }),
+            reloadTasks: async () => {}, addAction: async () => {}, close: () => {},
+          }),
+          React.createElement('output', { id: 'error' }, error),
+        )
+      }
+      createRoot(document.getElementById('root')).render(React.createElement(Fixture))
+
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+      const expect = (condition, message) => { if (!condition) throw new Error(message) }
+      const editTitle = async (value) => {
+        document.querySelector('.title-button').click()
+        await wait(10)
+        const input = document.querySelector('.detail input')
+        input.select()
+        document.execCommand('insertText', false, value)
+        return input
+      }
+
+      try {
+        while (!document.querySelector('.title-button')) await wait(10)
+        await editTitle('Updated title')
+        const description = document.querySelector('textarea')
+        document.body.dataset.result = 'ready'
+        while (document.activeElement !== description) await wait(10)
+        document.execCommand('insertText', false, 'Description draft')
+        await wait(300)
+        expect(stored.text === 'Updated title', 'Title was not saved on blur')
+        expect(description.value === 'Description draft', 'Description draft was lost')
+        document.querySelectorAll('.detail > button')[1].click()
+        await wait(50)
+        expect(stored.description === 'Description draft', 'Description was not saved')
+        expect(document.querySelector('.title-button').textContent === 'Updated title', 'Title was lost after refresh')
+
+        const cancelled = await editTitle('Cancelled title')
+        cancelled.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        await wait(30)
+        expect(stored.text === 'Updated title', 'Escape saved the title')
+        const accepted = await editTitle('Enter title')
+        accepted.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+        await wait(300)
+        expect(stored.text === 'Enter title', 'Enter did not save the title')
+        expect(!document.querySelector('#error').textContent, 'Unexpected save error')
+        document.body.dataset.result = 'pass'
+      } catch (error) {
+        document.body.dataset.result = `fail: ${error.message}`
+      }
+    </script>
+  </body>
+</html>

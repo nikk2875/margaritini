@@ -18,7 +18,7 @@ from app.models.models import (
 
 # SQLite caps the number of bound parameters per statement.
 QUERY_CHUNK_SIZE = 500
-MAX_GOAL_LEVELS = 2
+MAX_ACTION_LEVELS = 3
 
 
 class NodeLike(Protocol):
@@ -113,96 +113,32 @@ def subtree_levels(db: Session, node_id: str) -> list[list[str]]:
         levels.append(children)
 
 
-def descendants(db: Session, node_id: str) -> set[str]:
-    return {node_id for level in subtree_levels(db, node_id) for node_id in level}
-
-
-def subtree_goal_depth(db: Session, node_id: str) -> int:
-    """Goal levels stored below a node (0 when it contains no goals)."""
-    depth, level, visited = 0, [node_id], {node_id}
-    while level:
-        children: list[str] = []
-        for batch in chunked(level):
-            children.extend(
-                db.scalars(
-                    select(Node.id).where(
-                        Node.parent_id.in_(batch), Node.node_type == NodeType.GOAL
-                    )
-                ).all()
-            )
-        level = [child for child in children if child not in visited]
-        visited.update(level)
-        if level:
-            depth += 1
-    return depth
-
-
 def validate_parent(db: Session, node: Node, parent_id: str | None) -> None:
-    if parent_id is None:
-        if node.node_type == NodeType.ACTION:
-            raise invalid("An action must belong to a goal")
-        return
-    parent = get_node(db, parent_id)
-    if parent.project_id != node.project_id:
-        raise invalid("Parent must belong to the same project")
-    if parent.node_type == NodeType.ACTION:
-        raise invalid("An action cannot contain children")
-    if parent_id == node.id or parent_id in descendants(db, node.id):
-        raise invalid("Containment cannot form a cycle")
-    if node.node_type == NodeType.GOAL:
-        parent_level = 1 if parent.parent_id is None else 2
-        # The whole moved subtree has to stay within the allowed goal levels.
-        deepest = parent_level + 1 + subtree_goal_depth(db, node.id)
-        if deepest > MAX_GOAL_LEVELS:
-            raise invalid("Goals are limited to primary and secondary levels")
-
-
-def validate_node_type(db: Session, node: Node, node_type: NodeType) -> None:
-    if node_type == NodeType.ACTION:
-        if node.parent_id is None:
-            raise invalid("An action must belong to a goal")
-        if db.scalar(select(Node.id).where(Node.parent_id == node.id).limit(1)):
-            raise invalid("A goal with children cannot become an action")
-    else:
-        if db.scalar(select(Task.id).where(Task.action_id == node.id).limit(1)):
-            raise invalid("An action with tasks cannot become a goal")
-
-
-def validate_action(db: Session, action_id: str) -> Node:
-    action = get_node(db, action_id)
-    if action.node_type != NodeType.ACTION:
-        raise invalid("Tasks are only available on actions")
-    return action
+    nodes = list(db.scalars(select(Node).where(Node.project_id == node.project_id)))
+    if not any(existing.id == node.id for existing in nodes):
+        nodes.append(node)
+    node.parent_id = parent_id
+    by_id = validate_import_hierarchy(nodes)
+    edges = db.scalars(
+        select(Dependency).where(Dependency.project_id == node.project_id)
+    ).all()
+    validate_import_dependencies(by_id, edges)
 
 
 def dependency_rule_error(
-    predecessor: NodeLike, successor: NodeLike
+    predecessor: NodeLike, successor: NodeLike, by_id: dict[str, NodeLike]
 ) -> str | None:
     """Connection rules shared by the interactive API and project import."""
     if predecessor.id == successor.id:
         return "A node cannot depend on itself"
-    if (
-        predecessor.node_type == NodeType.GOAL
-        and successor.node_type == NodeType.GOAL
-    ):
-        if (predecessor.parent_id is None) != (successor.parent_id is None):
-            return "Goals can only depend on goals at the same level"
+    if predecessor.parent_id == successor.parent_id:
         return None
-    if (
-        predecessor.node_type == NodeType.ACTION
-        and successor.node_type == NodeType.ACTION
-    ):
-        if predecessor.parent_id != successor.parent_id:
-            return "Actions can only connect when they share a parent goal"
-        return None
-    action, goal = (
-        (predecessor, successor)
-        if predecessor.node_type == NodeType.ACTION
-        else (successor, predecessor)
-    )
-    if action.parent_id != goal.id:
-        return "An action can only connect to its parent goal"
-    return None
+    parent_id = predecessor.parent_id
+    while parent_id is not None:
+        if parent_id == successor.id:
+            return None
+        parent_id = by_id[parent_id].parent_id
+    return "Dependencies must connect siblings or point from an action to an ancestor"
 
 
 def dependency_cycle_error(
@@ -235,7 +171,11 @@ def validate_dependency(
         or successor.project_id != project_id
     ):
         raise invalid("Dependency nodes must belong to the project")
-    error = dependency_rule_error(predecessor, successor)
+    by_id: dict[str, NodeLike] = {
+        node.id: node
+        for node in db.scalars(select(Node).where(Node.project_id == project_id))
+    }
+    error = dependency_rule_error(predecessor, successor, by_id)
     if error:
         raise invalid(error)
     edges: dict[str, list[str]] = defaultdict(list)
@@ -248,33 +188,6 @@ def validate_dependency(
     cycle = dependency_cycle_error(edges, predecessor_id, successor_id)
     if cycle:
         raise invalid(cycle)
-
-
-def revalidate_dependencies(db: Session, node: Node) -> None:
-    """Reject a node change that would leave an existing dependency invalid.
-
-    Re-parenting a goal or converting a node can break connection rules for
-    edges that were valid when they were drawn, so the change is rejected
-    rather than silently deleting the user's connections.
-    """
-    edges = db.scalars(
-        select(Dependency).where(
-            (Dependency.predecessor_id == node.id)
-            | (Dependency.successor_id == node.id)
-        )
-    ).all()
-    for edge in edges:
-        predecessor = (
-            node
-            if edge.predecessor_id == node.id
-            else get_node(db, edge.predecessor_id)
-        )
-        successor = (
-            node if edge.successor_id == node.id else get_node(db, edge.successor_id)
-        )
-        error = dependency_rule_error(predecessor, successor)
-        if error:
-            raise invalid(f"An existing dependency would become invalid: {error}")
 
 
 def delete_subtree(db: Session, node: Node) -> None:
@@ -304,12 +217,10 @@ def validate_import_hierarchy(nodes: Sequence[NodeLike]) -> dict[str, NodeLike]:
         if node.id in by_id:
             raise invalid(f"Import contains a duplicate node id: {node.id}")
         by_id[node.id] = node
-    children: dict[str, list[NodeLike]] = defaultdict(list)
     for node in nodes:
         if node.parent_id is not None:
             if node.parent_id not in by_id:
                 raise invalid(f"Import references an unknown node: {node.parent_id}")
-            children[node.parent_id].append(node)
     for node in nodes:
         seen, current = {node.id}, node
         while current.parent_id is not None:
@@ -320,13 +231,11 @@ def validate_import_hierarchy(nodes: Sequence[NodeLike]) -> dict[str, NodeLike]:
         if node.node_type == NodeType.ACTION:
             if node.parent_id is None:
                 raise invalid("An action must belong to a goal")
-            if children[node.id]:
-                raise invalid("An action cannot contain children")
-            if by_id[node.parent_id].node_type != NodeType.GOAL:
-                raise invalid("An action cannot contain children")
+            if len(seen) - 1 > MAX_ACTION_LEVELS:
+                raise invalid("Actions are limited to three levels")
         else:
-            if len(seen) > MAX_GOAL_LEVELS:
-                raise invalid("Goals are limited to primary and secondary levels")
+            if node.parent_id is not None:
+                raise invalid("Primary goals cannot have a parent")
     return by_id
 
 
@@ -349,7 +258,7 @@ def validate_import_dependencies(
             raise invalid("Import contains a duplicate dependency")
         seen.add(pair)
         error = dependency_rule_error(
-            by_id[edge.predecessor_id], by_id[edge.successor_id]
+            by_id[edge.predecessor_id], by_id[edge.successor_id], by_id
         )
         if error:
             raise invalid(error)

@@ -1,0 +1,57 @@
+<!doctype html>
+<html>
+  <body data-result="pending">
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import App from '/src/App.tsx'
+
+      const project = { id: 'project', name: 'Test project' }
+      const nodes = [
+        { id: 'goal', project_id: 'project', parent_id: null, node_type: 'goal', text: 'Goal', description: '', canvas_x: 0, canvas_y: 0 },
+        { id: 'action', project_id: 'project', parent_id: 'goal', node_type: 'action', text: 'Action', description: '', canvas_x: 200, canvas_y: 200 },
+      ]
+      const message = 'Dependencies must connect siblings or point from an action to an ancestor'
+      window.fetch = async (url, options = {}) => {
+        const path = new URL(url, location.href).pathname
+        let body
+        if (path === '/api/projects') body = [project]
+        else if (path === '/api/projects/project/nodes') body = nodes
+        else if (path === '/api/projects/project/dependencies') {
+          body = [{ id: 'edge', project_id: 'project', predecessor_id: 'action', successor_id: 'goal' }]
+        } else if (path === '/api/projects/project/dependencies/edge/reverse' && options.method === 'POST') {
+          return Response.json({ detail: message }, { status: 422 })
+        } else if (path.endsWith('/task-settings')) body = { display_style: 'bulleted' }
+        else if (path.endsWith('/tasks')) body = []
+        else return new Response('Unexpected request', { status: 404 })
+        return Response.json(body)
+      }
+      createRoot(document.getElementById('root')).render(React.createElement(App))
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+      const showError = async () => {
+        document.querySelector('.react-flow__edge[data-id="edge"]').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        await wait(30)
+        const button = [...document.querySelectorAll('button')].find((item) => item.textContent === 'Reverse direction')
+        if (!button) throw new Error('Connection details did not open')
+        button.click()
+        await wait(30)
+        if (document.querySelector('[role="alert"]')?.textContent !== message) throw new Error('Dependency error not shown')
+      }
+      try {
+        while (!document.querySelector('.react-flow__edge[data-id="edge"]')) await wait(10)
+        await showError()
+        document.querySelector('.detail button').focus()
+        document.body.dataset.result = 'ready'
+        while (document.querySelector('[role="alert"]')) await wait(10)
+        await showError()
+        document.querySelector('.react-flow__node[data-id="goal"]').click()
+        await wait(30)
+        if (document.querySelector('[role="alert"]')) throw new Error('Error remained after selecting a node')
+        document.body.dataset.result = 'pass'
+      } catch (error) {
+        document.body.dataset.result = `fail: ${error.message}`
+      }
+    </script>
+  </body>
+</html>

@@ -47,13 +47,11 @@ from app.services.domain import (
     get_project_node,
     get_project_task,
     invalid,
-    revalidate_dependencies,
     touch_project,
     validate_dependency,
     validate_import_action_targets,
     validate_import_dependencies,
     validate_import_hierarchy,
-    validate_node_type,
     validate_parent,
 )
 
@@ -101,20 +99,30 @@ def import_project(body: ProjectExport, db: Session = Depends(get_db)) -> Projec
     # so the unit of work cannot order the inserts for the foreign keys.
     db.flush()
     id_map = {source.id: new_id() for source in body.nodes}
-    db.add_all(
-        Node(
-            id=id_map[source.id],
-            project_id=project.id,
-            parent_id=id_map[source.parent_id] if source.parent_id else None,
-            text=source.text,
-            description=source.description,
-            node_type=source.node_type,
-            canvas_x=source.canvas_x,
-            canvas_y=source.canvas_y,
+    pending = list(body.nodes)
+    inserted: set[str] = set()
+    while pending:
+        ready = [
+            node
+            for node in pending
+            if node.parent_id is None or node.parent_id in inserted
+        ]
+        db.add_all(
+            Node(
+                id=id_map[source.id],
+                project_id=project.id,
+                parent_id=id_map[source.parent_id] if source.parent_id else None,
+                text=source.text,
+                description=source.description,
+                node_type=source.node_type,
+                canvas_x=source.canvas_x,
+                canvas_y=source.canvas_y,
+            )
+            for source in ready
         )
-        for source in body.nodes
-    )
-    db.flush()
+        db.flush()
+        inserted.update(node.id for node in ready)
+        pending = [node for node in pending if node.id not in inserted]
     db.add_all(
         Dependency(
             project_id=project.id,
@@ -170,6 +178,7 @@ def export_project(project_id: str, db: Session = Depends(get_db)) -> ProjectExp
     nodes = db.scalars(select(Node).where(Node.project_id == project_id)).all()
     node_ids = [node.id for node in nodes]
     return ProjectExport(
+        format_version=2,
         name=project.name,
         nodes=[
             ProjectExportNode(
@@ -277,8 +286,6 @@ def update_node(
         if body.parent_id is not None:
             get_project_node(db, project_id, body.parent_id)
         validate_parent(db, node, body.parent_id)
-        node.parent_id = body.parent_id
-        revalidate_dependencies(db, node)
     for field in ("text", "description", "canvas_x", "canvas_y"):
         value = getattr(body, field)
         if value is not None:
@@ -299,44 +306,6 @@ def remove_node(
     touch_project(db, project_id)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@router.post(
-    "/projects/{project_id}/nodes/{node_id}/convert-to-action", response_model=NodeOut
-)
-def convert_to_action(
-    project_id: str, node_id: str, db: Session = Depends(get_db)
-) -> Node:
-    node = get_project_node(db, project_id, node_id)
-    validate_node_type(db, node, NodeType.ACTION)
-    node.node_type = NodeType.ACTION
-    revalidate_dependencies(db, node)
-    # A previous action/goal round trip may have left settings behind.
-    if db.get(ActionTaskSettings, node.id) is None:
-        db.add(ActionTaskSettings(action_id=node.id))
-    touch_project(db, project_id)
-    db.commit()
-    db.refresh(node)
-    return node
-
-
-@router.post(
-    "/projects/{project_id}/nodes/{node_id}/convert-to-goal", response_model=NodeOut
-)
-def convert_to_goal(
-    project_id: str, node_id: str, db: Session = Depends(get_db)
-) -> Node:
-    node = get_project_node(db, project_id, node_id)
-    validate_node_type(db, node, NodeType.GOAL)
-    node.node_type = NodeType.GOAL
-    revalidate_dependencies(db, node)
-    settings = db.get(ActionTaskSettings, node.id)
-    if settings is not None:
-        db.delete(settings)
-    touch_project(db, project_id)
-    db.commit()
-    db.refresh(node)
-    return node
 
 
 @router.get("/projects/{project_id}/dependencies", response_model=list[DependencyOut])
@@ -487,9 +456,7 @@ def get_task_settings(
     settings = db.get(ActionTaskSettings, action_id)
     # Reads never write: report the default instead of creating a row.
     if settings is None:
-        return TaskSettingsOut(
-            action_id=action_id, display_style=DisplayStyle.BULLETED
-        )
+        return TaskSettingsOut(action_id=action_id, display_style=DisplayStyle.BULLETED)
     return settings
 
 

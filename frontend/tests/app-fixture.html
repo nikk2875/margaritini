@@ -1,0 +1,61 @@
+<!doctype html>
+<html>
+  <body data-result="pending">
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import App from '/src/App.tsx'
+
+      const project = { id: 'project', name: 'Test project' }
+      let node = {
+        id: 'goal', project_id: 'project', parent_id: null, node_type: 'goal',
+        text: 'Original goal', description: '', canvas_x: 0, canvas_y: 0,
+      }
+      let projectReads = 0
+      window.fetch = async (url, options = {}) => {
+        const path = new URL(url, location.href).pathname
+        let body
+        if (path === '/api/projects') {
+          projectReads++
+          body = [project]
+        } else if (path === '/api/projects/project/nodes/goal' && options.method === 'PATCH') {
+          node = { ...node, ...JSON.parse(options.body) }
+          body = node
+        } else if (path === '/api/projects/project/nodes') {
+          body = projectReads > 1 ? [] : [node]
+        } else if (path === '/api/projects/project/dependencies') {
+          body = []
+        } else {
+          return new Response('Unexpected request', { status: 404 })
+        }
+        return new Response(JSON.stringify(body), { status: 200 })
+      }
+      createRoot(document.getElementById('root')).render(React.createElement(App))
+
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+      const expect = (condition, message) => { if (!condition) throw new Error(message) }
+      try {
+        while (!document.querySelector('.react-flow__node')) await wait(10)
+        document.querySelector('.react-flow__node').click()
+        await wait(30)
+        document.querySelector('.title-button').click()
+        await wait(30)
+        const input = document.querySelector('.detail input')
+        input.select()
+        document.execCommand('insertText', false, 'Updated goal')
+        const description = document.querySelector('textarea')
+        document.body.dataset.result = 'ready'
+        while (document.activeElement !== description) await wait(10)
+        await wait(150)
+        expect(node.text === 'Updated goal', 'Title was not persisted')
+        expect(document.querySelector('.react-flow__node')?.textContent.includes('Updated goal'), 'Goal disappeared from canvas')
+        expect(document.querySelector('.detail'), 'Goal detail disappeared')
+        expect(projectReads === 1, 'Title save reloaded the project')
+        document.body.dataset.result = 'pass'
+      } catch (error) {
+        document.body.dataset.result = `fail: ${error.message}`
+      }
+    </script>
+  </body>
+</html>

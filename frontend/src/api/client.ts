@@ -17,7 +17,7 @@ export type Edge = { id: string; project_id: string; predecessor_id: string; suc
 export type Project = { id: string; name: string }
 export type Task = { id: string; action_id: string; text: string; is_completed: boolean; position: number }
 export type ProjectExport = {
-  format_version: 1
+  format_version: 2
   name: string
   nodes: Omit<Node, 'project_id'>[]
   dependencies: { predecessor_id: string; successor_id: string }[]
@@ -58,9 +58,6 @@ export const api = {
   updateNode: (projectId: string, id: string, body: Partial<Node>) =>
     request<Node>(nodePath(projectId, id), { method: 'PATCH', body: JSON.stringify(body) }),
   deleteNode: (projectId: string, id: string) => request<void>(nodePath(projectId, id), { method: 'DELETE' }),
-  convert: (projectId: string, id: string, toAction: boolean) =>
-    request<Node>(`${nodePath(projectId, id)}/convert-to-${toAction ? 'action' : 'goal'}`, { method: 'POST' }),
-
   edges: (projectId: string) => request<Edge[]>(`${project(projectId)}/dependencies`),
   createEdge: (projectId: string, predecessor_id: string, successor_id: string) =>
     request<Edge>(`${project(projectId)}/dependencies`, { method: 'POST', body: JSON.stringify({ predecessor_id, successor_id }) }),

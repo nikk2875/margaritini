@@ -18,7 +18,9 @@ def import_document(client: TestClient, document: dict[str, Any]) -> Any:
 def test_export_import_round_trip_preserves_data(client: TestClient) -> None:
     project = create_project(client, "Original")
     primary = create_node(client, project, "Primary", description="Ambition")
-    secondary = create_node(client, project, "Secondary", parent_id=primary["id"])
+    secondary = create_node(
+        client, project, "Secondary", node_type="action", parent_id=primary["id"]
+    )
     action = create_node(
         client,
         project,
@@ -44,6 +46,8 @@ def test_export_import_round_trip_preserves_data(client: TestClient) -> None:
     )
 
     document = export_document(client, project)
+    assert document["format_version"] == 2
+    document["nodes"].reverse()
     created = import_document(client, document)
     assert created.status_code == 201, created.text
     imported = created.json()["id"]
@@ -73,8 +77,10 @@ def test_export_import_round_trip_preserves_data(client: TestClient) -> None:
     imported_tasks = client.get(
         f"/api/projects/{imported}/actions/{imported_action}/tasks"
     ).json()
-    assert [(task["text"], task["is_completed"], task["position"]) for task in
-            imported_tasks] == [("First", False, 0), ("Second", True, 1)]
+    assert [
+        (task["text"], task["is_completed"], task["position"])
+        for task in imported_tasks
+    ] == [("First", False, 0), ("Second", True, 1)]
     assert (
         client.get(
             f"/api/projects/{imported}/actions/{imported_action}/task-settings"
@@ -95,33 +101,35 @@ def test_import_rejects_containment_cycles(client: TestClient) -> None:
     assert client.get("/api/projects").json() == []
 
 
-def test_import_rejects_a_third_goal_level(client: TestClient) -> None:
+def test_import_rejects_a_fourth_action_level(client: TestClient) -> None:
     document = empty_document(
-        nodes=[
-            node_document("a", "A"),
-            node_document("b", "B", parent_id="a"),
-            node_document("c", "C", parent_id="b"),
-        ]
-    )
-    response = import_document(client, document)
-    assert response.status_code == 422
-    assert "primary and secondary" in response.json()["detail"]
-    assert client.get("/api/projects").json() == []
-
-
-def test_import_rejects_actions_with_children_or_no_parent(
-    client: TestClient,
-) -> None:
-    with_child = empty_document(
         nodes=[
             node_document("a", "A"),
             node_document("b", "B", node_type="action", parent_id="a"),
             node_document("c", "C", node_type="action", parent_id="b"),
+            node_document("d", "D", node_type="action", parent_id="c"),
+            node_document("e", "E", node_type="action", parent_id="d"),
         ]
     )
-    assert import_document(client, with_child).status_code == 422
+    response = import_document(client, document)
+    assert response.status_code == 422
+    assert "three levels" in response.json()["detail"]
+    assert client.get("/api/projects").json() == []
+
+
+def test_import_rejects_actions_without_parent(client: TestClient) -> None:
     orphan = empty_document(nodes=[node_document("a", "A", node_type="action")])
     assert import_document(client, orphan).status_code == 422
+    assert client.get("/api/projects").json() == []
+
+
+def test_import_rejects_legacy_and_unversioned_documents(client: TestClient) -> None:
+    for document in (empty_document(format_version=1), empty_document()):
+        if document["format_version"] == 2:
+            del document["format_version"]
+        response = import_document(client, document)
+        assert response.status_code == 422
+        assert "Unsupported project format" in response.text
     assert client.get("/api/projects").json() == []
 
 
@@ -175,7 +183,10 @@ def test_import_rejects_tasks_on_goals(client: TestClient) -> None:
 
 def test_import_rejects_invalid_and_cyclic_dependencies(client: TestClient) -> None:
     cross_level = empty_document(
-        nodes=[node_document("a", "A"), node_document("b", "B", parent_id="a")],
+        nodes=[
+            node_document("a", "A"),
+            node_document("b", "B", node_type="action", parent_id="a"),
+        ],
         dependencies=[{"predecessor_id": "a", "successor_id": "b"}],
     )
     assert import_document(client, cross_level).status_code == 422
@@ -217,9 +228,7 @@ def test_import_normalises_duplicate_task_positions(client: TestClient) -> None:
         for node in client.get(f"/api/projects/{imported}/nodes").json()
         if node["node_type"] == "action"
     )
-    tasks = client.get(
-        f"/api/projects/{imported}/actions/{action['id']}/tasks"
-    ).json()
+    tasks = client.get(f"/api/projects/{imported}/actions/{action['id']}/tasks").json()
     assert [task["position"] for task in tasks] == [0, 1, 2]
 
 

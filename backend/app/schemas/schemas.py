@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.config import settings
 from app.models.models import DisplayStyle, NodeType
@@ -130,7 +130,7 @@ class ProjectExport(BaseModel):
     """Import payloads are untrusted, so every list is explicitly bounded."""
 
     model_config = STRICT
-    format_version: Literal[1] = 1
+    format_version: Literal[2]
     name: Name
     nodes: Annotated[
         list[ProjectExportNode], Field(max_length=settings.max_import_nodes)
@@ -144,3 +144,12 @@ class ProjectExport(BaseModel):
     task_settings: Annotated[
         list[ProjectExportSettings], Field(max_length=settings.max_import_nodes)
     ]
+
+    @model_validator(mode="before")
+    @classmethod
+    def check_format_version(cls, value: object) -> object:
+        if isinstance(value, dict) and value.get("format_version") != 2:
+            raise ValueError(
+                "Unsupported project format; old project exports cannot be loaded"
+            )
+        return value

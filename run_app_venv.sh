@@ -24,8 +24,8 @@ if ! "$PYTHON" -c "import alembic, fastapi, uvicorn" >/dev/null 2>&1; then
   exit 1
 fi
 
-if ! command -v npm >/dev/null 2>&1; then
-  echo "Margaritini needs 'npm' on your PATH. Please install it and try again." >&2
+if ! command -v node >/dev/null 2>&1; then
+  echo "Margaritini needs 'node' on your PATH. Please install it and try again." >&2
   exit 1
 fi
 
@@ -51,13 +51,14 @@ BACKEND_PID=$!
 
 (
   cd "$FRONTEND_DIR"
-  exec npm run dev -- --host 127.0.0.1 --strictPort
+  export MARGARITINI_LAUNCHER_PID="$$"
+  exec node node_modules/vite/bin/vite.js --host 127.0.0.1 --strictPort
 ) &
 FRONTEND_PID=$!
 
 echo "Margaritini is starting:"
 echo "  Frontend: http://localhost:6002"
 echo "  API:      http://localhost:8000/api"
-echo "Press Ctrl+C to stop both services."
+echo "Use Quit in the app or press Ctrl+C to stop both services."
 
 wait "$BACKEND_PID" "$FRONTEND_PID"

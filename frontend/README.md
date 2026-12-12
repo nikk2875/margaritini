@@ -8,9 +8,29 @@ with the scripts below.
 ```bash
 npm install     # once
 npm run dev     # http://127.0.0.1:6002
+npm run test    # browser and frontend regression tests
 npm run build   # type-check and bundle into dist/
 npm run lint    # oxlint
 ```
+
+Browser interaction tests use Google Chrome at `/usr/bin/google-chrome`, or the
+path in `CHROME_BIN`; they are skipped when that browser is unavailable.
+
+## Using the editor
+
+Primary goals can contain up to three nested action levels, shown in light pink,
+light yellow, and light green. Each action can have a description and tasks.
+Dependencies can connect siblings in either direction, or point from an action
+to an ancestor; cycles are rejected. Plan view and Markdown export include the
+action hierarchy, descriptions, and tasks.
+
+Title edits are saved when pressing `Enter` or moving focus away; descriptions
+are saved with **Save description**. Enter a task and press `Enter` to add it.
+Errors remain visible until the next click or keypress.
+
+The purple **Quit** button asks for confirmation and stops both services when
+the app was started with a launcher. The browser tab remains open. Quit is not
+available when running the frontend separately with `npm run dev`.
 
 ## Layout
 
