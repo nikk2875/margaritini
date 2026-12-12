@@ -26,9 +26,11 @@ trap cleanup EXIT INT TERM
 
 (
   cd "$BACKEND_DIR"
-  uv run alembic upgrade head
+  # The uv project (and its .venv) lives at the repo root, so point uv at it
+  # explicitly; otherwise `uv run` may fail to spawn alembic from backend/.
+  uv run --project "$ROOT_DIR" alembic upgrade head
   # Loopback only: the API has no authentication by default.
-  uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+  uv run --project "$ROOT_DIR" uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ) &
 BACKEND_PID=$!
 
